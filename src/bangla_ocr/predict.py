@@ -8,6 +8,7 @@ never reuses old rows.
 import argparse
 import hashlib
 import json
+import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -20,14 +21,28 @@ from bangla_ocr.download import sha256_file
 
 PRED_DIR = Path("data/predictions")
 BATCH = 50
-SCHEMA = pl.Schema({"id": pl.String, "pred": pl.String, "seconds": pl.Float64, "error": pl.String})
+# meta: JSON an engine may attach to a prediction (e.g. an API's raw response); null otherwise
+SCHEMA = pl.Schema(
+    {
+        "id": pl.String,
+        "pred": pl.String,
+        "seconds": pl.Float64,
+        "error": pl.String,
+        "meta": pl.String,
+    }
+)
+
+
+class StopRun(Exception):
+    """Raised by an engine when no further row can succeed (bad key, daily quota spent)."""
 
 
 @dataclass(frozen=True)
 class Engine:
     name: str
     config: dict  # engine version, model hash, settings: anything that changes the output
-    read: Callable[[dict], str]  # row {"id", "source", "image"} -> raw text
+    # row {"id", "source", "image"} -> raw text, or (raw text, JSON-serialisable meta)
+    read: Callable[[dict], str | tuple[str, dict]]
 
 
 def config_id(config: dict) -> str:
@@ -44,21 +59,30 @@ def run_dir(engine: Engine, split_path: Path, out_dir: Path = PRED_DIR) -> Path:
 
 def load(path: Path) -> pl.DataFrame:
     """Latest row per id across parts (a retried error is superseded by its retry)."""
-    parts = sorted(path.glob("part-*.parquet"))
-    if not parts:
-        return SCHEMA.to_frame()
-    return pl.concat(pl.read_parquet(p) for p in parts).unique(
+    parts = [pl.read_parquet(p) for p in sorted(path.glob("part-*.parquet"))]
+    # diagonal: parts written before `meta` existed lack the column -> null
+    return pl.concat([SCHEMA.to_frame(), *parts], how="diagonal").unique(
         "id", keep="last", maintain_order=True
     )
 
 
 def _predict(engine: Engine, row: dict) -> dict:
     start = time.perf_counter()
+    pred = meta = error = None
     try:
-        pred, error = engine.read(row), None
+        out = engine.read(row)
+        pred, meta = out if isinstance(out, tuple) else (out, None)
+    except StopRun:
+        raise
     except Exception as e:  # one bad image must not stop the run; scored as CER 1
-        pred, error = None, f"{type(e).__name__}: {e}"
-    return {"id": row["id"], "pred": pred, "seconds": time.perf_counter() - start, "error": error}
+        error = f"{type(e).__name__}: {e}"
+    return {
+        "id": row["id"],
+        "pred": pred,
+        "seconds": time.perf_counter() - start,
+        "error": error,
+        "meta": None if meta is None else json.dumps(meta, ensure_ascii=False),
+    }
 
 
 def _write_part(path: Path, rows: list[dict]) -> None:
@@ -74,8 +98,14 @@ def run(
     out_dir: Path = PRED_DIR,
     limit: int | None = None,
     batch: int = BATCH,
+    ids: list[str] | None = None,
 ) -> Path:
-    """Predict every row of `split_path` (first `limit` ids, sorted) not yet done without error."""
+    """Predict the rows of `split_path` not yet done without error.
+
+    ids: only these rows (a fixed sample). Not part of the cache key: a row's prediction does
+    not depend on which other rows were run, so sample and full runs share one cache.
+    limit: only the first `limit` of the selected ids, sorted.
+    """
     config = run_config(engine, split_path)
     path = out_dir / engine.name / config_id(config)
     path.mkdir(parents=True, exist_ok=True)
@@ -84,12 +114,22 @@ def run(
         encoding="utf-8",
     )
 
-    ids = pl.scan_parquet(split_path).select("id").sort("id").collect()["id"]
+    selected = pl.scan_parquet(split_path).select("id").sort("id").collect()["id"]
+    if ids is not None:
+        unknown = set(ids) - set(selected)
+        if unknown:
+            raise ValueError(f"{len(unknown)} ids are not in {split_path}, e.g. {min(unknown)}")
+        selected = selected.filter(selected.is_in(ids))
     if limit is not None:
-        ids = ids.head(limit)
-    done = load(path).filter(pl.col("error").is_null())["id"]
-    todo = ids.filter(~ids.is_in(done.implode()))
-    print(f"{engine.name} [{path.name}]: {len(ids) - len(todo)} cached, {len(todo)} to run")
+        selected = selected.head(limit)
+    cached = load(path)
+    done = cached.filter(pl.col("error").is_null())["id"]
+    todo = selected.filter(~selected.is_in(done.implode()))
+    # Never-tried rows first, rows that errored before last: a few rows that fail every time
+    # must not sit at the front of each resume and stop the engine before it reaches new rows.
+    failed = todo.is_in(cached.filter(pl.col("error").is_not_null())["id"].implode())
+    todo = pl.concat([todo.filter(~failed), todo.filter(failed)])
+    print(f"{engine.name} [{path.name}]: {len(selected) - len(todo)} cached, {len(todo)} to run")
 
     for start in range(0, len(todo), batch):
         chunk = todo.slice(start, batch)
@@ -99,24 +139,54 @@ def run(
             .select("id", "source", "image")
             .collect()
         )
-        results = [_predict(engine, r) for r in rows.iter_rows(named=True)]
-        _write_part(path, results)
+        rows = chunk.to_frame().join(rows, on="id", maintain_order="left")  # run in todo order
+        results = []
+        try:
+            for r in rows.iter_rows(named=True):
+                results.append(_predict(engine, r))
+        finally:  # StopRun or Ctrl-C mid-batch: keep the rows already paid for
+            if results:
+                _write_part(path, results)
         errors = sum(r["error"] is not None for r in results)
         print(f"  {start + len(chunk)}/{len(todo)}  errors in batch: {errors}")
     return path
 
 
 def engines() -> dict[str, Callable[[], Engine]]:
-    from bangla_ocr import easyocr_engine, tesseract  # lazily: each engine has heavy deps
+    # lazily: each engine has heavy deps
+    from bangla_ocr import easyocr_engine, gemini_engine, tesseract
 
-    return {"tesseract": tesseract.engine, "easyocr": easyocr_engine.engine}
+    return {
+        "tesseract": tesseract.engine,
+        "easyocr": easyocr_engine.engine,
+        "gemini": gemini_engine.engine,
+    }
 
 
-if __name__ == "__main__":
+def main() -> None:
+    from bangla_ocr import sample  # here, not at the top: sample -> score -> predict
+
     ap = argparse.ArgumentParser()
     ap.add_argument("engine", choices=sorted(engines()))
     ap.add_argument("--split", default="test", choices=sorted(checks.split_paths()))
+    ap.add_argument("--sample", type=Path, help="only the ids in this file (bangla_ocr.sample)")
     ap.add_argument("--limit", type=int)
     args = ap.parse_args()
-    out = run(engines()[args.engine](), checks.split_paths()[args.split], limit=args.limit)
+    try:
+        out = run(
+            engines()[args.engine](),
+            checks.split_paths()[args.split],
+            limit=args.limit,
+            ids=sample.load(args.sample) if args.sample else None,
+        )
+    except StopRun as e:
+        sys.exit(f"stopped (finished rows are cached; rerun to resume): {e}")
     print(out)
+
+
+if __name__ == "__main__":
+    # `python -m` runs this file as __main__: a second copy of the module, whose StopRun is
+    # not the class engines import and raise. So run the importable copy's main().
+    from bangla_ocr.predict import main as importable_main
+
+    importable_main()

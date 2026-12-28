@@ -31,6 +31,7 @@ def preds(*hyps: str | None, error: str | None = None) -> pl.DataFrame:
             "pred": list(hyps),
             "seconds": [0.1] * len(hyps),
             "error": [error if h is None else None for h in hyps],
+            "meta": [None] * len(hyps),
         },
         schema=predict.SCHEMA,
     )
@@ -120,8 +121,34 @@ def test_compare_same_engine_is_no_difference():
     assert (c["diff"], c["low"], c["high"], c["clear"]) == (0.0, 0.0, 0.0, False)
 
 
+def test_compare_on_one_cluster_is_never_clear():
+    worse = many().with_columns(text_id=pl.lit("t0"))  # e.g. a slice from a single page
+    perfect = worse.with_columns(char_edits=pl.lit(0, dtype=pl.Int64))
+    c = score.compare(perfect, worse, [], "text_id").row(0, named=True)
+    assert c["clusters"] == 1 and c["low"] == c["high"] == c["diff"] < 0  # zero-width CI
+    assert c["clear"] is False
+
+
 def test_compare_sign_negative_when_a_is_better():
     worse = many()
     perfect = worse.with_columns(char_edits=pl.lit(0, dtype=pl.Int64))
     c = score.compare(perfect, worse, [], "text_id").row(0, named=True)
     assert c["diff"] == pytest.approx(-c["cer_b"]) and c["high"] < 0 and c["clear"]
+    assert c["clusters"] == 20
+
+
+def test_score_only_sample_ids(tmp_path):
+    split = tmp_path / "test.parquet"
+    labels("ক", "খ", "গ").write_parquet(split)
+    run = tmp_path / "run"
+    run.mkdir()
+    preds("ক", "x").write_parquet(run / "part-00000.parquet")  # r2 never predicted
+    (run / "config.json").write_text(json.dumps({"data_sha256": sha256_file(split)}))
+    with pytest.raises(ValueError, match="1 ids have no prediction"):
+        score.score(run, split)
+    rows = score.score(run, split, ids=["r1", "r0"])
+    assert rows.sort("id")["char_edits"].to_list() == [0, 1]
+    with pytest.raises(ValueError, match="1 ids have no prediction"):
+        score.score(run, split, ids=["r0", "r2"])  # sampled but not predicted
+    with pytest.raises(ValueError, match="1 sample ids are not in"):
+        score.score(run, split, ids=["r0", "nope"])

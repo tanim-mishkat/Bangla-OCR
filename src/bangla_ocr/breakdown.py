@@ -13,7 +13,7 @@ from pathlib import Path
 
 import polars as pl
 
-from bangla_ocr import checks, score
+from bangla_ocr import checks, sample, score
 from bangla_ocr.bootstrap import cluster_bootstrap
 
 HASANTA = chr(0x09CD)  # হসন্ত: joins two consonants into a যুক্তাক্ষর
@@ -197,11 +197,15 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("run_dir", type=Path, help="e.g. data/predictions/tesseract/<config_id>")
     ap.add_argument("--split", default="test", choices=sorted(checks.split_paths()))
+    ap.add_argument("--sample", type=Path, help="only the ids in this file")
     args = ap.parse_args()
-    rows = breakdown_rows(score.score(args.run_dir, checks.split_paths()[args.split]))
+    ids = sample.load(args.sample) if args.sample else None
+    rows = breakdown_rows(score.score(args.run_dir, checks.split_paths()[args.split], ids))
     with pl.Config(tbl_rows=-1, tbl_cols=-1, float_precision=3, tbl_hide_dataframe_shape=True):
         for source, (cluster, _) in score.REPORTS.items():
             src = rows.filter(pl.col("source") == source)
+            if src.is_empty():  # e.g. val has no REID
+                continue
             nonempty = src.filter(~pl.col("empty"))
             views = [
                 ("OVERALL: empty predictions included (all label chars deleted)", src),

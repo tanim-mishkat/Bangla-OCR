@@ -82,47 +82,66 @@ def summarise(rows: pl.DataFrame, by: list[str], cluster: str | None = None) -> 
 
 
 def compare(a: pl.DataFrame, b: pl.DataFrame, by: list[str], cluster: str) -> pl.DataFrame:
-    """Paired CER(a) - CER(b) per group: negative = a better. `clear` = CI excludes 0."""
+    """Paired CER(a) - CER(b) per group: negative = a better.
+
+    `clear` = CI excludes 0, and there is more than one cluster to resample (with one, the
+    CI has zero width whatever the data).
+    """
     keys = a.select(by).unique().sort(by).rows() if by else [()]
     out = []
     for key, ga, gb in zip(keys, _slices(a, by, keys), _slices(b, by, keys), strict=True):
         diff, low, high = paired_bootstrap(ga, gb, cluster)
+        clusters = ga[cluster].n_unique()
         out.append(
             {
                 **dict(zip(by, key, strict=True)),
                 "n": ga.height,
+                "clusters": clusters,
                 "cer_a": _cer(ga),
                 "cer_b": _cer(gb),
                 "diff": diff,
                 "low": low,
                 "high": high,
-                "clear": low > 0 or high < 0,
+                "clear": clusters > 1 and (low > 0 or high < 0),
             }
         )
     return pl.DataFrame(out)
 
 
-def score(run_dir: Path, split_path: Path) -> pl.DataFrame:
-    """Rows for a finished run; refuses predictions made on different input data."""
+def score(run_dir: Path, split_path: Path, ids: list[str] | None = None) -> pl.DataFrame:
+    """Rows for a finished run; refuses predictions made on different input data.
+
+    ids: score only these rows (a fixed sample); each still needs a prediction.
+    """
     config = json.loads((run_dir / "config.json").read_text(encoding="utf-8"))
     if config["data_sha256"] != sha256_file(split_path):
         raise ValueError(f"{run_dir} was predicted on different data than {split_path}")
     labels = pl.read_parquet(split_path, columns=LABEL_COLS)
+    if ids is not None:
+        labels = labels.filter(pl.col("id").is_in(ids))
+        if labels.height != len(set(ids)):
+            raise ValueError(f"{len(set(ids)) - labels.height} sample ids are not in {split_path}")
     return score_rows(labels, predict.load(run_dir))
 
 
 if __name__ == "__main__":
+    from bangla_ocr import sample  # here, not at the top: sample imports score
+
     ap = argparse.ArgumentParser()
     ap.add_argument("run_dir", type=Path, help="e.g. data/predictions/tesseract/<config_id>")
     ap.add_argument("--vs", type=Path, help="second run dir: paired CER(run_dir) - CER(vs)")
     ap.add_argument("--split", default="test", choices=sorted(checks.split_paths()))
+    ap.add_argument("--sample", type=Path, help="score only the ids in this file")
     args = ap.parse_args()
     split = checks.split_paths()[args.split]
-    rows = score(args.run_dir, split)
-    other = score(args.vs, split) if args.vs else None
+    ids = sample.load(args.sample) if args.sample else None
+    rows = score(args.run_dir, split, ids)
+    other = score(args.vs, split, ids) if args.vs else None
     with pl.Config(tbl_rows=-1, tbl_cols=-1, float_precision=3, tbl_hide_dataframe_shape=True):
         for source, (cluster, groupings) in REPORTS.items():
             a = rows.filter(pl.col("source") == source)
+            if a.is_empty():  # e.g. val has no REID
+                continue
             for by in groupings:
                 print(f"\n{source} by {', '.join(by) or 'all'} (CI clusters: {cluster})")
                 if other is None:

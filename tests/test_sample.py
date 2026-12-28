@@ -3,6 +3,7 @@ import json
 import polars as pl
 import pytest
 
+from bangla_ocr import sample
 from bangla_ocr.sample import composition, ids_sha256, load, sample_ids, write
 
 # --- sample_ids (you write it) ---
@@ -124,3 +125,13 @@ def test_composition_shares():
     out = composition(META, SEED7, "source").sort("source")
     assert out["full"].to_list() == pytest.approx([7 / 19, 12 / 19])
     assert out["sample"].to_list() == pytest.approx([3 / 7, 4 / 7])
+
+
+def test_load_pinned_refuses_another_sample(tmp_path, monkeypatch):
+    monkeypatch.setattr(sample, "OUT_DIR", tmp_path)
+    monkeypatch.setattr(sample, "PINNED", {"test": ids_sha256(SEED7)})
+    write(SEED7, 7, {"synth": 2, "reid2019": 1}, sample.sample_path("test"))
+    assert sample.load_pinned("test") == SEED7
+    write(SEED7[:5], 7, {"synth": 1, "reid2019": 1}, sample.sample_path("test"))  # other quotas
+    with pytest.raises(ValueError, match="not the pinned sample"):
+        sample.load_pinned("test")
