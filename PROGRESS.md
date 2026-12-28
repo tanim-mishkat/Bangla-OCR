@@ -1,14 +1,33 @@
 # Progress
 
 ## Current phase
-Phase 5 - eval harness: **in progress**. Tesseract + EasyOCR done; Gemini 10A (sampling) done.
-Next: AI Studio limits -> final QUOTAS -> 10B Gemini engine, then the Phase 5 quiz.
+- Phase 5 - eval harness: **in progress**. Tesseract + EasyOCR done; Gemini engine + sample +
+  comparison tooling built (10A, 10B). 10C done (val smoke + repeat check). 10D: 385 of 582
+  test-sample rows done on 2026-12-28 (all 282 REID + 103 synth), 0 errors; daily quota spent.
+- Next: finish 10D (197 synth rows, after midnight Pacific) -> 10E 3-way comparison -> Phase 5
+  quiz.
+- Resume here in a new chat (all code and docs are pushed; predictions are local in
+  `data/predictions/`, gitignored):
+  1. After 08:00 UTC on 2026-12-29 (quota reset), close heavy apps, then
+     `uv run python -m bangla_ocr.predict gemini --sample data/samples/test.json`
+     -> should print `gemini [daec4ca20050]: 385 cached, 197 to run` (~20 min). If it is
+     killed or stops, rerun it: only an unsaved batch (up to 50 calls) is lost.
+  2. `uv run python scripts/compare_engines.py` (Tesseract vs EasyOCR vs Gemini, 582 rows).
+  3. Check one modelVersion on all rows (the script prints it), record results below.
+  4. Read `gemini_engine.generate` and `hallucination.row_stats`, then the Phase 5 quiz.
+- No Gemini test-sample score has been looked at yet, on purpose: metric and thresholds were
+  fixed first, and the comparison script refuses a partial run.
+- Steps 10B-10D were built and run by Claude at my request on 2026-12-28 ("do it yourself"),
+  not in the usual "I write 1-2 functions" way. I have not reviewed that code yet.
 
 ## Environment
 - Windows 11, PowerShell, 8GB RAM, no GPU
 - Python 3.12 via uv; Git on `main`
-- Accounts: GitHub, Kaggle, Colab. Gemini key (to get). Hugging Face: create before Phase 4.
-- `.env` not created yet (copy from `.env.example` when a key is needed)
+- Accounts: GitHub, Kaggle, Colab. Gemini: free-tier AI Studio key from a second Google
+  account (not the one the limits were read on; its daily quota ran out after 459 logged
+  calls plus an unknown number lost in a killed batch, so consistent with 500).
+  Hugging Face: create before Phase 4.
+- `.env` exists: `HF_TOKEN` and `GEMINI_API_KEY` set.
 
 ## Done
 ### Phase 1
@@ -131,6 +150,93 @@ Next: AI Studio limits -> final QUOTAS -> 10B Gemini engine, then the Phase 5 qu
   SEED 20261012. Row counts: synth 40/60/80 texts -> 200/300/400; REID 15/20/25/30 pages ->
   226/282/312/354. Default QUOTAS 60 + 20 = 582 test calls (+~50 val). Final QUOTAS: set from
   AI Studio limits BEFORE any test call.
+- [x] Step 10 limits + model decision. Free-tier limits read in AI Studio on 2026-12-28 (per
+  project; RPD resets at midnight Pacific): `gemini-3.8-flash` 5 RPM / 250K TPM / 20 RPD;
+  `gemini-3.5-flash-lite` 15 RPM / 250K TPM / 500 RPD. 582 test calls at 20/day = 30 days,
+  so the plan's model changed BEFORE any call: engine default is `gemini-3.5-flash-lite`
+  (stable id, image input, free; paid price $0.30 in / $2.50 out per 1M tokens, output
+  includes thinking tokens). `gemini-3.8-flash` stays selectable (`gemini_engine.engine(model)`),
+  it needs billing or 30 days. Docs facts that shape the eval: this model silently ignores
+  `temperature` (so "API defaults" is the only setting and outputs can differ between identical
+  calls); thinking is on by default at level "minimal"; free-tier content is used to improve
+  Google products (data is public: CC BY-SA / PD).
+- [x] Final QUOTAS (fixed before any test call): unchanged from the default. Test = 60 synth
+  texts + 20 REID pages = 582 rows (300 synth + 282 REID); val = 6 texts = 30 rows. Sample
+  files `data/samples/{test,val}.json`; ids sha256 pinned in `sample.PINNED` (test
+  `91e0f86a7807...`, val `54de8e07b4d6...`), checked by `tests/test_data.py`, so the sample
+  cannot drift after results are seen. Budget: 60 val calls (30 rows x 2 runs) + 582 test
+  calls vs 500/day = two quota days; the cache resumes.
+- [x] Step 10B (built by Claude at my request, not yet reviewed by me).
+  - `gemini_engine.py`: REST `generateContent` with stdlib `urllib` (no new dependency, no
+    hidden SDK retries); key in the `x-goog-api-key` header, never in a URL; one fixed prompt
+    for synth and REID (in the cache key); no `generationConfig`; image then prompt. Cached per
+    row in a new `meta` column: raw response (finishReason, usageMetadata, modelVersion), API
+    latency, attempts.
+  - Policy: HTTP 200 = the model's answer, whatever it says (SAFETY / RECITATION / blocked
+    prompt -> scored as empty, never retried). Retried: 408/429/5xx/network, backoff
+    5-10-20-40 s or the API's own RetryInfo delay, max 5 attempts. `StopRun` (run stops,
+    finished rows kept) when no row can succeed: no key, key rejected, 401/403/404, per-day
+    quota, asked to wait > 120 s, 429 on all 5 attempts, or 5 rows failing in a row (offline,
+    API down, region blocked). Other failures = error row, retried next run. `Pacer`: attempt
+    starts 4.8 s apart (15 RPM with 20% slack). Key: stripped, refused if not printable ASCII,
+    and replaced by `***` in any error text (errors are printed and cached).
+  - `predict.py`: `meta` column (old 4-column parts still load, via diagonal concat);
+    `run(ids=...)` for a fixed sample; neither is in the cache key, so Tesseract `fd3806085e5a`
+    and EasyOCR `14e8c29fc5dd` are still "2246 cached, 0 to run"; a batch interrupted by
+    StopRun or Ctrl-C now writes its finished rows (each one cost quota).
+  - `score.py` / `breakdown.py`: `--sample FILE` scores only the sampled ids (each must have a
+    prediction).
+  - `hallucination.py`: word-level check for fluent errors. Lexicon = Bangla words seen >= 5
+    times in the pinned Wikipedia shard (134,380 words from ~20M tokens,
+    `data/interim/lexicon.parquet`), normalised like the labels. Word = run of Bangla letters
+    of >= 3 code points (shorter: noise read as stray letters is often "a word"); label and
+    output runs are aligned, so punctuation and digits never make a word error. A
+    wrong output word (differs from its label word, or has none) that is in the lexicon =
+    real-word error. Rows whose label has no words (page numbers) stay in the rates. Also:
+    extra words per label word, rows with output > 1.5 x label length. It is a proxy: split
+    words and another reading order also count, so compare engines and read the examples.
+  - `scripts/compare_engines.py`: all engines on the same sampled ids: CER/WER with cluster
+    CIs, paired diffs for every pair, hallucination table, Gemini API use (finish reasons,
+    modelVersion, tokens, latency). `scripts/gemini_repeat.py`: nondeterminism check (val
+    sample twice; second run in `data/predictions_repeat`). Both refuse a sample file that is
+    not the pinned one and runs with errored rows (an API failure is not model output);
+    `--allow-errors` is the explicit way past a row that fails every time (rows are listed).
+    Paired tables show `clusters`; `clear` needs more than one (REID "other" = 1 page).
+  - Resume order: never-tried rows first, rows that errored before last, each batch in id
+    order. Else 5 images that fail every time sit at the front of every resume, trip the
+    "5 failed rows in a row" stop, and the untried rows behind them are never reached.
+  - Tests: 375 pass (was 325); one-line mutants of the new logic all caught (3 survived at
+    first -> tests added).
+  - Independent review (Claude reviewer agent) before any real call: 13 findings, then 3 more
+    on re-review, all fixed. Worst two: the real-word check counted correctly read words as
+    errors (see "Struggled"), and a key with a trailing CR/LF would have been echoed into
+    cached error rows.
+- [x] Baselines on the test sample (582 rows), before any Gemini call (so the Gemini numbers
+  have something fixed to be compared with):
+  - synth (300 rows, 60 texts): Tesseract CER 0.056 [0.036, 0.078], WER 0.128; EasyOCR CER
+    0.029 [0.022, 0.037], WER 0.164; paired diff EasyOCR - Tesseract -0.027 [-0.050, -0.005]
+    (clear).
+  - REID (282 rows, 20 pages): Tesseract CER 0.303 [0.197, 0.483], WER 0.731; EasyOCR CER
+    0.220 [0.174, 0.276], WER 0.740; paired diff -0.083 [-0.241, 0.009] (not clear on 20 pages;
+    it was clear on all 52).
+  - Lexicon coverage of label words: synth 0.94, REID 0.57 (historical spelling) -> REID
+    real-word rates are a lower bound.
+  - Real-word errors per label word: synth Tesseract 0.011 [0.005, 0.016], EasyOCR 0.008
+    [0.002, 0.016]; REID Tesseract 0.070 [0.051, 0.093], EasyOCR 0.077 [0.052, 0.111].
+  - Share of wrong words that are real words: synth Tesseract 0.14, EasyOCR 0.12; REID 0.15
+    both. These are the classical baselines a language model's errors will be compared with.
+  - For the write-up: Tesseract and EasyOCR are told line vs block per source, Gemini gets one
+    prompt for both, so any layout-hint bias is against Gemini.
+- [x] Step 10C - Gemini on val (2026-12-28, `gemini-3.5-flash-lite`):
+  - Smoke: 5 rows, 0 edits, ~1,100 input tokens per image (1,034 of them the image), no
+    thinking tokens, finish `STOP`.
+  - Repeat check (30 val rows twice): 22 / 30 outputs identical; 17 edits between the runs
+    over 935 label chars (1.8%); CER 0.016 vs 0.023, paired diff -0.006 [-0.021, 0.002] (not
+    clear). So one Gemini run is one draw: run-to-run noise is as large as its CER here.
+  - The differences are fluent: `৪৮%` read as `৪৪%`, `৪৯%`, `৪৬%`, `৪৪৮%`; `উত্তর` as `উক্ত`
+    (both real words); `মৈন্দ` as `সৈন্দ`, `সেন্ট`. One sentence made 4 of the 8 differing rows.
+- [ ] Step 10D - Gemini on the test sample: 385 / 582 rows, 0 errors, one modelVersion, all
+  `STOP`; 13 rows needed a retry. Stopped by the daily quota (429) as designed.
 
 ### Data findings (for the write-up)
 - REID2019 = 3 PAGE schema versions (2013/2016/2018); parse namespace-agnostic.
@@ -160,6 +266,13 @@ Next: AI Studio limits -> final QUOTAS -> 10B Gemini engine, then the Phase 5 qu
 - REID test: median 16 chars, max 1374, 52% contain digits (vs ~16% synth) -> report REID separately.
 - Levels ~1/3 each (clean/mild/heavy); heavy still human-readable (eyeballed).
 - Noisy PNGs barely compress (noise is random): 221 MB, kept lossless (JPEG adds a hidden 2nd variable).
+- Gemini API answers a wrong key with HTTP 400 + ErrorInfo reason `API_KEY_INVALID` (not 401):
+  treating every 400 as "one bad image" would write an error row for every sampled image.
+- Free-tier quotas differ 25x between two "Flash" models (20 vs 500 requests/day) and are only
+  shown inside AI Studio, not in the public docs: check quota before pinning a model in an eval
+  plan.
+- REID sample has 20 pages: the EasyOCR - Tesseract REID difference that was clear on 52 pages
+  is not clear on the sample. Sample size is counted in clusters, not rows.
 
 ## Struggled with / learned
 - Testing boundaries: first tests missed U+0980/U+09FF edges; `<` vs `<=` bug passed silently.
@@ -180,16 +293,30 @@ Next: AI Studio limits -> final QUOTAS -> 10B Gemini engine, then the Phase 5 qu
 - Float tolerance edges: abs(0.08-0.10) > 0.02 is True; test just inside/outside, not on the edge.
 - Hash split, not shuffle: stable when data is added; never Python `hash()` (per-process salt).
 - Sample whole clusters (the bootstrap's unit), or CIs on the sample are too narrow.
+- `python -m pkg.mod` runs the file as `__main__`: if another module imports `pkg.mod`, there
+  are two copies and two `StopRun` classes, so `except StopRun` misses. Unit tests never see it
+  (one copy); an end-to-end CLI run did. Fix: `__main__` calls the importable copy's `main()`.
+- Probe an API's real error shape before writing retry rules (wrong key = 400 here).
+- A new metric needs tests on real failure shapes, not only tidy ones. The first real-word
+  check aligned whitespace words: `খাই |` for `খাই।` made the correct খাই an "extra real word".
+  37 of EasyOCR's 48 synth "real-word errors" were this artefact; fixed, the engine order
+  flipped (0.38 vs 0.22 -> 0.12 vs 0.14). A reviewer caught it by counting flagged words that
+  sat unmatched in the same label.
+- A ratio metric must say what happens to rows with a zero denominator: dropping them removed
+  43 of 45 page-number crops, exactly where a model is most likely to invent text.
 
 ## Habits
 - Before commit: `uv run ruff format . ; uv run ruff check . ; uv run pytest`
 - Always `open(path, encoding="utf-8")` on Windows.
 - Long `python -c` one-liners break in PowerShell (quotes/braces) -> put them in `scripts/`.
 - After each commit: `git push`.
+- A quota-limited run should save often. The first 10D run was killed from outside (PC low
+  on memory) mid-batch: the batch of 50 was not written and ~40 calls of the day's 500 were
+  lost. Resumed with batches of 10.
 
 ## Next
-- Phase 5: send AI Studio RPM/RPD for gemini-3.8-flash -> fix QUOTAS -> write data/samples/test.json.
-  10B: gemini engine + `ids` subset in predict.run (old cache keys must not change) + mocked
-  tests. 10C: val smoke (~20 rows) + nondeterminism check (~30 val rows twice). 10D: sample run.
-  10E: 3-way paired comparison on the sample + hallucination check. Then the Phase 5 quiz.
+- Phase 5: finish 10D after midnight Pacific (08:00 UTC): `predict gemini --sample
+  data/samples/test.json` (197 rows left, resumes by itself). 10E
+  `scripts/compare_engines.py`. Check all rows share one modelVersion. Then review the 10B
+  code myself and take the Phase 5 quiz.
 - Before Phase 7: revisit look-alikes (৷/।, ৰ/র); consider a letters-only CER column in `score`.

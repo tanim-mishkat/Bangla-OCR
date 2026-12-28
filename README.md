@@ -4,7 +4,7 @@ A reproducible benchmark for Bangla (Bengali) OCR: a data pipeline that builds a
 text-image dataset, and an eval harness that scores OCR systems with CER/WER, bootstrap
 confidence intervals, and per-category error breakdowns.
 
-> Status: Phase 3 (clean & validate) done; Phase 4 (pipeline & publish) next. See [PROGRESS.md](PROGRESS.md).
+> Status: Phases 1-4 done; Phase 5 (eval harness) in progress. See [PROGRESS.md](PROGRESS.md).
 
 ## Roadmap
 
@@ -34,6 +34,11 @@ with 5.4.0). The Bengali model is not taken from the install: `tessdata_best/ben
 downloaded at a pinned commit + sha256 into `data/raw/tessdata/` on first use. If `tesseract` is
 not on PATH or in the default install folder, set `TESSERACT_CMD`.
 
+**Gemini (Phase 5):** needs a free [Google AI Studio](https://aistudio.google.com/) API key in
+`.env` as `GEMINI_API_KEY`. Free-tier limits for the default model (`gemini-3.5-flash-lite`):
+15 requests/minute, 500/day. On the free tier Google may use submitted content to improve its
+products; the benchmark data is public (CC BY-SA / public domain).
+
 ## Build the data
 
 The whole pipeline is a Dagster asset graph (`src/bangla_ocr/defs.py`). From the repo root:
@@ -57,11 +62,35 @@ uv run pytest tests/test_data.py          # data contract on the real output
 uv run python scripts/data_summary.py     # summary tables
 ```
 
+## Run the evals
+
+Predictions are cached per engine config + data hash: reruns only do missing rows.
+
+```powershell
+uv run python -m bangla_ocr.predict tesseract          # all 2246 test rows (~5 min)
+uv run python -m bangla_ocr.predict easyocr            # CPU (~26 min)
+uv run python -m bangla_ocr.score data/predictions/easyocr/<id> --vs data/predictions/tesseract/<id>
+uv run python -m bangla_ocr.breakdown data/predictions/tesseract/<id>   # errors by character class
+
+# Rate-limited engine: same fixed-seed cluster sample for every engine
+uv run python -m bangla_ocr.sample                     # data/samples/{test,val}.json (pinned ids)
+uv run python -m bangla_ocr.hallucination              # word lexicon from the Wikipedia shard
+uv run python -m bangla_ocr.predict gemini --split val --sample data/samples/val.json --limit 5
+uv run python scripts/gemini_repeat.py                 # same val rows twice: nondeterminism
+uv run python -m bangla_ocr.predict gemini --sample data/samples/test.json   # 582 calls, resumable
+uv run python scripts/compare_engines.py               # all engines on the sample, paired
+```
+
+A run that hits the daily quota stops and keeps its finished rows: rerun it the next day.
+The comparison scripts refuse a partial run, a run with errored rows (`--allow-errors` scores
+those as empty output and lists them) and a sample file that is not the pinned one.
+
 ## Layout
 
 ```
 src/bangla_ocr/   package code
 tests/            pytest tests
+scripts/          one-off summaries and comparisons
 data/             raw / interim / processed (gitignored)
 notebooks/        GPU notebooks for Kaggle/Colab
 ```
