@@ -6,7 +6,8 @@ from functools import cache
 from importlib.metadata import version
 from pathlib import Path
 
-from bangla_ocr.download import RAW_DIR, fetch
+from bangla_ocr.download import RAW_DIR, fetch, sha256_file
+from bangla_ocr.finetune import MODEL_PATH
 from bangla_ocr.predict import Engine
 from bangla_ocr.sources import EASYOCR_BEN, EASYOCR_CRAFT
 
@@ -40,9 +41,8 @@ def model_dir(raw_dir: Path = RAW_DIR) -> Path:
     return out
 
 
-@cache
-def reader():
-    """Loaded once per process (~2 s, ~1 GB RAM). Downloads disabled: only our pinned files."""
+def _load():
+    """~2 s, ~1 GB RAM. Downloads disabled: only our pinned files."""
     import easyocr  # heavy (torch): only when the engine actually runs
 
     return easyocr.Reader(
@@ -53,6 +53,25 @@ def reader():
         quantize=SETTINGS["quantize"],
         verbose=False,
     )
+
+
+@cache
+def reader():
+    """The published model, loaded once per process."""
+    return _load()
+
+
+@cache
+def finetuned_reader():
+    """Same reader and detector, recogniser weights swapped for ours by EasyOCR's own loader."""
+    from easyocr.recognition import get_recognizer
+
+    ocr = _load()
+    params = {"input_channel": 1, "output_channel": 512, "hidden_size": 512}  # generation1
+    ocr.recognizer, _ = get_recognizer(
+        "generation1", params, ocr.character, {}, {}, str(MODEL_PATH), "cpu", SETTINGS["quantize"]
+    )
+    return ocr
 
 
 def reading_order(words: list[tuple[list[list[float]], str]]) -> str:
@@ -116,4 +135,20 @@ def engine() -> Engine:
             **SETTINGS,
         },
         read=lambda row: read(row["image"], row["source"]),
+    )
+
+
+def finetuned_engine() -> Engine:
+    """Our fine-tuned recogniser (bangla_ocr.finetune); everything else as in engine()."""
+    if not MODEL_PATH.exists():
+        raise FileNotFoundError(f"{MODEL_PATH}: run `python -m bangla_ocr.finetune export` first")
+    base = engine()
+    return Engine(
+        name="easyocr_ft",
+        config={
+            **base.config,
+            "base_model_sha256": base.config["model_sha256"],
+            "model_sha256": sha256_file(MODEL_PATH),
+        },
+        read=lambda row: read(row["image"], row["source"], finetuned_reader()),
     )

@@ -3,6 +3,7 @@ import pytest
 
 from bangla_ocr.hallucination import (
     build_lexicon,
+    compare,
     hallucination_rows,
     load_lexicon,
     row_stats,
@@ -191,3 +192,19 @@ def test_load_lexicon(tmp_path):
         load_lexicon(path)
     pl.DataFrame({"word": ["ভাত", "আমি"], "count": [5, 9]}).write_parquet(path)
     assert load_lexicon(path) == frozenset({"আমি", "ভাত"})
+
+
+def test_compare_is_paired_and_signed():
+    base = {"id": ["a", "b"], "text_id": ["t1", "t2"], "text": ["x", "y"], "ref_words": [10, 10]}
+    few = pl.DataFrame({**base, "real_wrong": [0, 1]})
+    many = pl.DataFrame({**base, "real_wrong": [2, 3]})
+    out = compare(few, many, "text_id")
+    assert out["diff"] == pytest.approx(-0.2) and out["clear"]
+    same = compare(few, few, "text_id")
+    assert same["diff"] == 0 and not same["clear"]
+
+
+def test_compare_with_one_cluster_is_never_clear():
+    base = {"id": ["a", "b"], "text_id": ["t", "t"], "text": ["x", "y"], "ref_words": [10, 10]}
+    a = pl.DataFrame({**base, "real_wrong": [0, 0]})
+    assert not compare(a, a.with_columns(real_wrong=pl.lit(5)), "text_id")["clear"]

@@ -12,7 +12,7 @@ from itertools import combinations
 
 import polars as pl
 
-from bangla_ocr import checks, gemini_engine, hallucination, predict, sample, score
+from bangla_ocr import checks, gemini_engine, hallucination, predict, sample, score, sensitivity
 
 sys.stdout.reconfigure(encoding="utf-8")  # Windows consoles default to cp1252
 ap = argparse.ArgumentParser()
@@ -78,6 +78,24 @@ with pl.Config(
 
         print(f"\n=== {source} | hallucination check (CI clusters: {cluster})")
         print(tagged({n: hallucination.summarise(df, cluster) for n, df in src.items()}))
+        duels = list(combinations(reversed(args.engines), 2))
+        if duels:
+            print(
+                "paired difference in real-word errors / label word (negative = first engine fewer)"
+            )
+            print(
+                pl.DataFrame(
+                    {"pair": f"{a} - {b}", **hallucination.compare(src[a], src[b], cluster)}
+                    for a, b in duels
+                )
+            )
+            print(f"\n=== {source} | other scoring policies (paired, negative = first better)")
+            print(
+                tagged(
+                    {f"{a} - {b}": sensitivity.compare(src[a], src[b], cluster) for a, b in duels},
+                    "pair",
+                )
+            )
 
     if "gemini" in rows:
         stats = gemini_engine.api_stats(

@@ -14,7 +14,7 @@ from pathlib import Path
 
 import polars as pl
 
-from bangla_ocr.bootstrap import cluster_bootstrap
+from bangla_ocr.bootstrap import cluster_bootstrap, paired_bootstrap
 from bangla_ocr.breakdown import align
 from bangla_ocr.corpus import WIKI_PATH
 from bangla_ocr.normalise import INVISIBLE
@@ -113,6 +113,13 @@ def summarise(rows: pl.DataFrame, cluster: str) -> pl.DataFrame:
         ("lexicon coverage of label words", "ref_real", "ref_words"),
     ]
     return pl.DataFrame([{"metric": m, **_rate(rows, cluster, n, d)} for m, n, d in metrics])
+
+
+def compare(a: pl.DataFrame, b: pl.DataFrame, cluster: str) -> dict:
+    """Paired difference in real-word errors per label word: negative = a makes fewer."""
+    diff, low, high = paired_bootstrap(a, b, cluster, "real_wrong", "ref_words")
+    clear = a[cluster].n_unique() > 1 and (low > 0 or high < 0)
+    return {"diff": diff, "low": low, "high": high, "clear": clear}
 
 
 if __name__ == "__main__":

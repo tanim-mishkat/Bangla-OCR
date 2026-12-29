@@ -159,6 +159,7 @@ def engines() -> dict[str, Callable[[], Engine]]:
     return {
         "tesseract": tesseract.engine,
         "easyocr": easyocr_engine.engine,
+        "easyocr_ft": easyocr_engine.finetuned_engine,
         "gemini": gemini_engine.engine,
     }
 
