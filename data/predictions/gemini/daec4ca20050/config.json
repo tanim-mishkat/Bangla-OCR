@@ -1,0 +1,8 @@
+{
+  "engine": "gemini",
+  "model": "gemini-3.5-flash-lite",
+  "api": "v1beta generateContent (REST)",
+  "prompt": "This image shows printed Bangla (Bengali) text. Transcribe it exactly as printed, character for character, in reading order. Keep the original spelling, digits and punctuation. Do not correct, translate, explain or add anything. Output only the transcription as plain text. If there is no readable text, output nothing.",
+  "request": "inline PNG as stored, then the prompt; no generationConfig (defaults)",
+  "data_sha256": "d64c9e27c8aee08bef5560d96264555cbb5b33c93fd308f27b8946fed30d24af"
+}

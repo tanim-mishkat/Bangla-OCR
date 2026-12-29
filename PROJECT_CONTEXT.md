@@ -62,23 +62,26 @@ Final test runs: `tesseract/fd3806085e5a`, `easyocr/14e8c29fc5dd`, `easyocr_ft/4
 
 ## Only on this PC
 
-`data/` is not in Git.
+`data/` is not in Git, except `data/predictions/` (every engine's outputs, with Gemini's raw
+responses). It is backed up because Gemini's answers vary between calls and a rerun takes two days
+of quota.
 
 | What | Size | If lost |
 |---|---|---|
-| `data/predictions/gemini/` | part of 1.2 MB | **Cannot be reproduced**: Gemini's answers vary between calls, and a rerun takes two days of quota |
-| `data/predictions/` (the rest) | part of 1.2 MB | Rerun: about 1 hour in total |
+| `data/predictions_repeat/` | 16 KB | Second Gemini run on 30 val images (the noise check). Cannot be reproduced exactly |
 | `data/models/easyocr_ft/` | 640 MB | Retrain: a little over 2 hours. The new file may have another hash, which means a new test cache |
 | `data/processed/` | 260 MB | Rebuild, or download the pinned Hugging Face revision |
 | `data/raw/`, `data/interim/` | 5.7 GB | Rebuild with the README commands. `interim/ft_features/` can be deleted to free space |
 | `.env` | | Needs `HF_TOKEN` and `GEMINI_API_KEY` |
 
+`scripts/final_report.py` finds each run by its settings, so on a new PC it needs more than the
+predictions: the pinned dataset, the lexicon (`python -m bangla_ocr.hallucination`), Tesseract
+5.4.0, and the exact `bengali_ft.pth`.
+
 The dataset is `codemishkat/bangla-ocr-bench` on Hugging Face (private), pinned at revision `94f4021`.
 
 ## Open decisions for the user
 
-- Back up `data/predictions/` (1.2 MB)? Committing it would let anyone rebuild the report without an
-  API key.
 - Make the dataset public, or publish the fine-tuned model? Both are private or local today.
 - Do the improvement round under "Next" in PROGRESS.md, or stop here?
 

@@ -1,0 +1,18 @@
+{
+  "engine": "easyocr",
+  "version": "1.7.2",
+  "torch": "2.14.1",
+  "opencv": "5.0.0.93",
+  "craft_sha256": "8dc6a1c703a89ed56308ef742d26ebd45c656248cbbbda6e7fe60e569f873e65",
+  "model_sha256": "b9f88f7beef9aa5480c62e9f84c50be82214e5b209d0115465c30175eca4f944",
+  "langs": [
+    "bn"
+  ],
+  "decoder": "greedy",
+  "quantize": true,
+  "mode": {
+    "synth": "recognize: whole image = one line",
+    "reid2019": "readtext + reading_order"
+  },
+  "data_sha256": "de5f34830e3ce7f258dd5a03192e8386aa54acce9aaec7ce3eca536100d47eaa"
+}

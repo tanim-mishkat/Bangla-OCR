@@ -277,6 +277,7 @@ Step-by-step log. For the overview and the decisions, read
 ### Phase 7
 - [x] `scripts/final_report.py` -> `results/tables.md` + 2 charts, from cached predictions only.
 - [x] `REPORT.md` (results, error analysis, limitations) and README results table.
+- [x] `data/predictions/` committed as a backup (scanned first: no keys or account details).
 
 ### Data findings (for the write-up)
 - REID2019 = 3 PAGE schema versions (2013/2016/2018); parse namespace-agnostic.
@@ -379,7 +380,7 @@ Step-by-step log. For the overview and the decisions, read
    4. `sensitivity.py`: do the conclusions survive other scoring rules?
    5. `scripts/final_report.py`: every number from cached predictions
 2. **Quiz and interview questions** on phases 5 to 7, after the walkthrough. Then close those phases.
-3. **My decisions** (listed in PROJECT_CONTEXT.md): back up the predictions, publish or not, improve
+3. **My decisions** (listed in PROJECT_CONTEXT.md): publish the dataset and model or not, improve
    or stop.
 4. **If I improve the model** (only after 1 to 3):
    - Training images that look like old print: worn type, older typefaces, ink bleed.

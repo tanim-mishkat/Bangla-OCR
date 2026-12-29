@@ -21,7 +21,8 @@ Bangla OCR benchmark: a data pipeline, an eval harness for four OCR systems, and
   model hashes (`sources.py`). Changing one makes old and new scores incomparable.
 - **Strict CER is the headline.** Report a new scoring rule beside it, and say if it was added after
   the scores were seen.
-- **Do not delete `data/predictions/gemini/`.** It cannot be reproduced (see PROJECT_CONTEXT.md).
+- **Do not delete or rewrite `data/predictions/`.** It is in Git, and Gemini's part cannot be
+  reproduced.
 - **PC limits:** 8 GB RAM (often under 1 GB free), no GPU. Run one heavy job at a time and make long
   jobs resumable. Flag anything that is not free.
 

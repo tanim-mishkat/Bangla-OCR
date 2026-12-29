@@ -117,7 +117,7 @@ those as empty output and lists them) and a sample file that is not the pinned o
 src/bangla_ocr/   package code
 tests/            pytest tests
 scripts/          one-off summaries and comparisons
-data/             raw / interim / processed (gitignored)
+data/             raw / interim / processed / models (gitignored); predictions/ is in Git
 results/          generated tables and charts
 ```
 

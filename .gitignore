@@ -17,6 +17,9 @@ data/**
 !data/**/
 !data/**/.gitkeep
 *.parquet
+# Except cached predictions: small, and Gemini's cannot be reproduced
+!data/predictions/**
+data/predictions/**/*.tmp
 
 # Notebooks / OS / editors
 .ipynb_checkpoints/

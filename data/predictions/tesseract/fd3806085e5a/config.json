@@ -1,0 +1,12 @@
+{
+  "engine": "tesseract",
+  "version": "tesseract v5.4.0.20240606",
+  "model_sha256": "1cd0129288d1f74f6661c35e638e487bd146a66bb732ecd9e011e48dcb0df623",
+  "oem": 1,
+  "psm": {
+    "synth": 7,
+    "reid2019": 6
+  },
+  "extra_config": "# ben.traineddata loads eng as a sub-language; our labels have no Latin. Turn it off.\ntessedit_load_sublangs\t\n",
+  "data_sha256": "d64c9e27c8aee08bef5560d96264555cbb5b33c93fd308f27b8946fed30d24af"
+}
