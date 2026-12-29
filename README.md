@@ -4,7 +4,23 @@ A reproducible benchmark for Bangla (Bengali) OCR: a data pipeline that builds a
 text-image dataset, and an eval harness that scores OCR systems with CER/WER, bootstrap
 confidence intervals, and per-category error breakdowns.
 
-> Status: Phases 1-4 done; Phase 5 (eval harness) in progress. See [PROGRESS.md](PROGRESS.md).
+## Results
+
+| Character error rate, same 582 images | Synthetic lines | Historical print |
+|---|---|---|
+| Tesseract | 0.056 | 0.303 |
+| EasyOCR | 0.029 | 0.220 |
+| EasyOCR fine-tuned (this repo) | 0.007 * | 0.218 |
+| Gemini (`gemini-3.5-flash-lite`) | 0.016 | 0.160 |
+
+\* Trained on the same fonts and image effects as these test lines, so it has a home advantage.
+
+Fine-tuning on synthetic text cut errors on synthetic lines by 87% on the full test set, but gave no
+clear improvement on historical print. Gemini has the lowest error rate on historical print, but it
+sometimes invents text. Confidence intervals, error analysis and limitations: **[REPORT.md](REPORT.md)**.
+
+> Status: all experiments done. Design decisions: [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md). Build log:
+> [PROGRESS.md](PROGRESS.md).
 
 ## Roadmap
 
@@ -13,7 +29,7 @@ confidence intervals, and per-category error breakdowns.
 3. **Clean & validate** - Unicode normalisation, dedupe, schema checks, leak-free split
 4. **Orchestrate & publish** - Dagster pipeline, dataset on Hugging Face
 5. **Eval harness** - Tesseract, EasyOCR, vision LLMs; CER/WER with bootstrap CIs
-6. **Fine-tune** - small OCR model on Kaggle GPU, before/after results
+6. **Fine-tune** - EasyOCR's recogniser on the synthetic train split (laptop CPU), before/after results
 7. **Write-up** - results, error analysis, limitations
 
 ## Setup
@@ -81,6 +97,16 @@ uv run python -m bangla_ocr.predict gemini --sample data/samples/test.json   # 5
 uv run python scripts/compare_engines.py               # all engines on the sample, paired
 ```
 
+```powershell
+# Fine-tune EasyOCR (CPU, resumable; learning rate and epoch are chosen on val only)
+uv run python -m bangla_ocr.finetune features          # frozen image features (~1 h)
+uv run python -m bangla_ocr.finetune train --lr 3e-4   # ~30 min; repeat with 1e-3 and 1e-4
+uv run python -m bangla_ocr.finetune export            # best run on val
+uv run python -m bangla_ocr.predict easyocr_ft         # all 2246 test rows
+
+uv run python scripts/final_report.py                  # results/: every table and chart (~2 min)
+```
+
 A run that hits the daily quota stops and keeps its finished rows: rerun it the next day.
 The comparison scripts refuse a partial run, a run with errored rows (`--allow-errors` scores
 those as empty output and lists them) and a sample file that is not the pinned one.
@@ -92,7 +118,7 @@ src/bangla_ocr/   package code
 tests/            pytest tests
 scripts/          one-off summaries and comparisons
 data/             raw / interim / processed (gitignored)
-notebooks/        GPU notebooks for Kaggle/Colab
+results/          generated tables and charts
 ```
 
 ## Data & licences

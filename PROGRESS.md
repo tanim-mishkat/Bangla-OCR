@@ -1,24 +1,16 @@
 # Progress
 
+Step-by-step log. For the overview and the decisions, read
+[PROJECT_CONTEXT.md](PROJECT_CONTEXT.md) first.
+
 ## Current phase
-- Phase 5 - eval harness: **in progress**. Tesseract + EasyOCR done; Gemini engine + sample +
-  comparison tooling built (10A, 10B). 10C done (val smoke + repeat check). 10D: 385 of 582
-  test-sample rows done on 2026-12-28 (all 282 REID + 103 synth), 0 errors; daily quota spent.
-- Next: finish 10D (197 synth rows, after midnight Pacific) -> 10E 3-way comparison -> Phase 5
-  quiz.
-- Resume here in a new chat (all code and docs are pushed; predictions are local in
-  `data/predictions/`, gitignored):
-  1. After 08:00 UTC on 2026-12-29 (quota reset), close heavy apps, then
-     `uv run python -m bangla_ocr.predict gemini --sample data/samples/test.json`
-     -> should print `gemini [daec4ca20050]: 385 cached, 197 to run` (~20 min). If it is
-     killed or stops, rerun it: only an unsaved batch (up to 50 calls) is lost.
-  2. `uv run python scripts/compare_engines.py` (Tesseract vs EasyOCR vs Gemini, 582 rows).
-  3. Check one modelVersion on all rows (the script prints it), record results below.
-  4. Read `gemini_engine.generate` and `hallucination.row_stats`, then the Phase 5 quiz.
-- No Gemini test-sample score has been looked at yet, on purpose: metric and thresholds were
-  fixed first, and the comparison script refuses a partial run.
-- Steps 10B-10D were built and run by Claude at my request on 2026-12-28 ("do it yourself"),
-  not in the usual "I write 1-2 functions" way. I have not reviewed that code yet.
+- **All experiments are done (2026-12-29)**: Phase 5 eval, Phase 6 fine-tune, Phase 7 write-up
+  (`REPORT.md`, `results/`).
+- Now: I learn the finished experiment. I have had the overview lesson (what each result means);
+  the code walkthrough has not started. Resume at "Next", item 1.
+- 407 tests pass; lint and format are clean.
+- Everything from step 10B on was built and run by Claude at my request ("no quiz, build the whole
+  eval thing"), not in the usual "I write 1-2 functions" way. I have not reviewed that code yet.
 
 ## Environment
 - Windows 11, PowerShell, 8GB RAM, no GPU
@@ -26,7 +18,7 @@
 - Accounts: GitHub, Kaggle, Colab. Gemini: free-tier AI Studio key from a second Google
   account (not the one the limits were read on; its daily quota ran out after 459 logged
   calls plus an unknown number lost in a killed batch, so consistent with 500).
-  Hugging Face: create before Phase 4.
+  Hugging Face: `codemishkat` (private dataset repo).
 - `.env` exists: `HF_TOKEN` and `GEMINI_API_KEY` set.
 
 ## Done
@@ -117,7 +109,7 @@
   consonants 0.048). REID: Bangla digits 0.52, punctuation 0.49, insertions 21% of errors
   (hallucinated ০ . - ␣). Latin digit leakage: REID 125, synth 3 (synth labels have 10 real ones).
 - [x] Look-alike decision (Option 1): labels + normalisation unchanged, limitation documented;
-  revisit before Phase 7.
+  revisited in step 10F: folding them changes no conclusion.
 - [x] Step 9A/B: EasyOCR 1.7.2 CPU engine (`easyocr_engine.py`), optional `easyocr` dependency group
   (torch 2.14.1+cpu, opencv 5.0 locked). CRAFT + bengali_g1 weights sha256-pinned in `sources.py`
   (md5 = EasyOCR's own config), `download_enabled=False`. Settings in the cache key: langs ["bn"],
@@ -235,8 +227,56 @@
     clear). So one Gemini run is one draw: run-to-run noise is as large as its CER here.
   - The differences are fluent: `৪৮%` read as `৪৪%`, `৪৯%`, `৪৬%`, `৪৪৮%`; `উত্তর` as `উক্ত`
     (both real words); `মৈন্দ` as `সৈন্দ`, `সেন্ট`. One sentence made 4 of the 8 differing rows.
-- [ ] Step 10D - Gemini on the test sample: 385 / 582 rows, 0 errors, one modelVersion, all
-  `STOP`; 13 rows needed a retry. Stopped by the daily quota (429) as designed.
+- [x] Step 10D - Gemini on the test sample (cache `daec4ca20050`): 582 / 582 rows over two quota
+  days (385 + 197), 0 errors, one modelVersion (`gemini-3.5-flash-lite`), all `STOP`, 15 calls
+  retried. 660K input + 7.5K output tokens, no thinking tokens. Latency median 2.6 s, p95 7.5 s,
+  max 42 s.
+- [x] Step 10E - 3-way comparison, same 582 rows (paired diffs, cluster CIs):
+  - synth (300 rows, 60 texts), CER / WER: Gemini 0.016 [0.010, 0.023] / 0.081; EasyOCR 0.029 /
+    0.164; Tesseract 0.056 / 0.128. Gemini - EasyOCR -0.013 [-0.021, -0.005], Gemini - Tesseract
+    -0.040 [-0.062, -0.019]: both clear. By level Gemini is clearly better except mild vs
+    Tesseract (-0.006 [-0.017, 0.004]); mild vs EasyOCR only just excludes 0.
+  - REID (282 rows, 20 pages), CER / WER: Gemini 0.160 [0.087, 0.293] / 0.524; EasyOCR 0.220 /
+    0.740; Tesseract 0.303 / 0.731. Gemini - Tesseract -0.143 [-0.218, -0.089] clear;
+    Gemini - EasyOCR -0.060 [-0.144, 0.048] **not clear**.
+  - Page numbers fail in every engine: CER 0.89 / 0.91 / 0.99 (Gemini / EasyOCR / Tesseract).
+  - Gemini's wrong words look right more often. Share of wrong words that are real words: synth
+    0.36 [0.20, 0.51] vs EasyOCR 0.12, Tesseract 0.14; REID 0.34 [0.22, 0.48] vs 0.15 both.
+    Real-word errors per label word: synth 0.025 vs 0.008 / 0.011, REID 0.093 vs 0.077 / 0.070
+    Paired test (added after seeing the scores): synth clear, Gemini - EasyOCR +0.016
+    [0.001, 0.032], Gemini - Tesseract +0.014 [0.001, 0.029]; REID not clear.
+  - Gemini never returns empty (EasyOCR 17% of REID rows, Tesseract 9%): it invents text instead.
+    All 6 "other" regions (rows of leader dots, one page) got made-up text. Worst: `VT_280_a_0005/r37`
+    (image checked: only dots) -> `সৈনিক ও জনগণের সম্মিলিত প্রতিরোধে পাকিস্তান হানাদার বাহিনী পিছু
+    হঠতে বাধ্য হয়।`, a fluent sentence that is nowhere on the page.
+  - Limits: one Gemini run is one draw (10C: run-to-run noise), and the CIs do not include it.
+- [x] Step 10F - scoring-policy check (`sensitivity.py`, added after the first scores were seen):
+  strict / look-alikes folded / dot leaders ignored / letters only. Synth: Gemini's lead over EasyOCR
+  is gone on letters only (-0.002 [-0.010, 0.005]). REID: Gemini - EasyOCR becomes clear with leaders
+  ignored (-0.096 [-0.152, -0.039]) and on letters only (-0.076 [-0.134, -0.026]). Look-alike folding
+  changes no conclusion, so labels and strict scoring stay as they are.
+
+### Phase 6
+- [x] Fine-tune plan: EasyOCR `bengali_g1`, on this PC's CPU instead of a Kaggle GPU (no Kaggle
+  credentials here). CNN (44M parameters) frozen and its features cached once; BiLSTMs + output layer
+  (9.5M) trained with CTC. Learning rates 3e-4 / 1e-3 / 1e-4, 4 epochs, one seed, all fixed before
+  training. Trained on synth train only (205 of 11,920 labels dropped: not in the charset).
+- [x] Training: val CER 0.0272 before -> 0.0037 (3e-4, chosen), 0.0039 (1e-3), 0.0046 (1e-4).
+  54 min features + 83 min training. Reviewed by the reviewer agent twice before the test run.
+- [x] Check before test: exported model through the real engine on 300 val rows, CER 0.0025 (original
+  0.0276); same text as the training code on 298 / 300 rows.
+- [x] Test, run once (cache `40e4e0e0202f`, 2246 rows, 0 errors), fine-tuned - original:
+  - synth 0.030 -> 0.004, diff -0.026 [-0.029, -0.024] clear; every font and level clear. Home
+    advantage: same renderer, fonts and effects as train.
+  - REID 0.170 -> 0.164, diff -0.006 [-0.012, 0.001] **not clear**; 36 pages better, 16 worse.
+    Letters only: -0.006 [-0.011, -0.001], just clear.
+  - REID errors moved: vowel signs 1349 -> 965, punctuation 1110 -> 766, but inserted 922 -> 1333.
+    া read as ী 179 -> 1, but া read as । 2 -> 115.
+  - Sample (582): synth beats Gemini (0.007 vs 0.016, clear); REID 0.218 vs Gemini 0.160, not clear.
+
+### Phase 7
+- [x] `scripts/final_report.py` -> `results/tables.md` + 2 charts, from cached predictions only.
+- [x] `REPORT.md` (results, error analysis, limitations) and README results table.
 
 ### Data findings (for the write-up)
 - REID2019 = 3 PAGE schema versions (2013/2016/2018); parse namespace-agnostic.
@@ -273,6 +313,17 @@
   plan.
 - REID sample has 20 pages: the EasyOCR - Tesseract REID difference that was clear on 52 pages
   is not clear on the sample. Sample size is counted in clusters, not rows.
+- One REID label is broken in the source XML: `VT_280_a_0005/r48` (page number) = U+FFFD twice,
+  so no engine can get it right. 2 characters, the only such test row; our contract does not
+  check for U+FFFD. Left in (dataset revision and sample are pinned); fix in the next version.
+- REID labels are not consistent about leader dots (the rows of dots in tables): page
+  `14127_d_15_4_0007` prints them but its labels leave them out; 8 labels on other pages include
+  them (images checked). Gemini transcribes the dots, so 486 of its 2,025 REID edits (24%) are
+  inserted dots, mostly on that page. Hence the "leaders" scoring policy in `sensitivity.py`.
+- One REID label is simply wrong: `14127_d_15_4_0007/r14` says সপ্তসঞ্চরণ, the image shows
+  স্বপ্নসঞ্চরণ. Found by reading one page's errors, so there may be others: REID has a noise floor.
+- On REID the fine-tuned model writes আ as অ + া 29 times (looks identical, NFC does not join them,
+  no label has it). Folding it: REID CER 0.1641 -> 0.1627. Left unfixed: found after the test run.
 
 ## Struggled with / learned
 - Testing boundaries: first tests missed U+0980/U+09FF edges; `<` vs `<=` bug passed silently.
@@ -304,6 +355,12 @@
   sat unmatched in the same label.
 - A ratio metric must say what happens to rows with a zero denominator: dropping them removed
   43 of 45 page-number crops, exactly where a model is most likely to invent text.
+- A huge gain on synthetic data says nothing about real data: -87% on synth, no clear change on REID.
+  Without a real test set, this would have looked like a big success.
+- An unchanged total can hide large changes: on REID two old error types nearly vanished and new
+  ones replaced them. Compare error types, not only CER.
+- Frozen layers' outputs never change, so compute them once: that made CPU training possible.
+- Check the exported model through the real engine on val before spending the one test run.
 
 ## Habits
 - Before commit: `uv run ruff format . ; uv run ruff check . ; uv run pytest`
@@ -315,8 +372,19 @@
   lost. Resumed with batches of 10.
 
 ## Next
-- Phase 5: finish 10D after midnight Pacific (08:00 UTC): `predict gemini --sample
-  data/samples/test.json` (197 rows left, resumes by itself). 10E
-  `scripts/compare_engines.py`. Check all rows share one modelVersion. Then review the 10B
-  code myself and take the Phase 5 quiz.
-- Before Phase 7: revisit look-alikes (৷/।, ৰ/র); consider a letters-only CER column in `score`.
+1. **Code walkthrough** (built by Claude, not reviewed by me yet), one file at a time, in this order:
+   1. `finetune.py`: `train`, then `export` (frozen features, CTC loss, choosing on val)
+   2. `gemini_engine.py`: `generate` (retry or stop, quotas, keeping the raw response)
+   3. `hallucination.py`: `row_stats` (wrong words that are real words)
+   4. `sensitivity.py`: do the conclusions survive other scoring rules?
+   5. `scripts/final_report.py`: every number from cached predictions
+2. **Quiz and interview questions** on phases 5 to 7, after the walkthrough. Then close those phases.
+3. **My decisions** (listed in PROJECT_CONTEXT.md): back up the predictions, publish or not, improve
+   or stop.
+4. **If I improve the model** (only after 1 to 3):
+   - Training images that look like old print: worn type, older typefaces, ink bleed.
+   - Then unfreeze the CNN on a GPU (Kaggle or Colab) and train several seeds.
+   - Get a small set of real pages for validation that is not REID test. The REID test pages have now
+     been seen, so choosing the next model with them would bias its score.
+5. **Next dataset version:** drop labels containing U+FFFD and add that check to `checks.py`; correct
+   label `14127_d_15_4_0007/r14`; choose one rule for leader dots.
